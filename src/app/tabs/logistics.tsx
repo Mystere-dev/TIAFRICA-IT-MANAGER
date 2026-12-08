@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { getDatabase } from '@/database';
 import { PageHeader } from '@/components/ui/page-header';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { persistMedia } from '@/services/media-storage';
+import { canManageLogisticsRequests, loadSessionUser } from '@/services/auth/session';
 
 type Request = {
   id: number;
@@ -29,6 +31,7 @@ function requestStatusColor(status: string) {
 
 export default function LogisticsScreen() {
   const [requests, setRequests] = useState<Request[]>([]);
+  const [canManageRequests, setCanManageRequests] = useState(false);
   const [designation, setDesignation] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [service, setService] = useState('');
@@ -52,6 +55,9 @@ export default function LogisticsScreen() {
     ));
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => {
+    loadSessionUser().then((session) => setCanManageRequests(canManageLogisticsRequests(session?.role)));
+  }, []);
 
   const visibleRequests = useMemo(
     () => filter === 'Toutes' ? requests : requests.filter((request) => request.statut === filter),
@@ -60,6 +66,7 @@ export default function LogisticsScreen() {
   const pendingCount = requests.filter((request) => ['Brouillon', 'Soumise à la logistique', 'En cours de traitement'].includes(request.statut)).length;
 
   function createRequest() {
+    if (!canManageRequests) return;
     const parsedQuantity = Number(quantity);
     if (!designation.trim() || !service.trim() || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
       setError('Renseignez le service, l’équipement et une quantité entière supérieure à zéro.');
@@ -99,6 +106,7 @@ export default function LogisticsScreen() {
   }
 
   function submit(item: Request) {
+    if (!canManageRequests) return;
     try {
       getDatabase().runSync(
         "UPDATE demandes_equipements SET statut = 'Soumise à la logistique', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -111,14 +119,19 @@ export default function LogisticsScreen() {
   }
 
   function openEdit(item: Request) {
+    if (!canManageRequests) return;
     setEditing(item);
     setStatus(item.statut);
     setComment('');
     setReceivedQuantity(String(item.articles));
-    setPhotoCount(0);
+    setPhotoCount(getDatabase().getFirstSync<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM medias WHERE entity_type = 'demande_logistique' AND entity_id = ? AND media_type = 'photo_reception'",
+      [item.id]
+    )?.count ?? 0);
   }
 
   async function openCamera() {
+    if (!canManageRequests) return;
     if (Platform.OS === 'web') { setError('La caméra est disponible depuis l’application mobile.'); return; }
     if (photoCount >= 3) { setError('Trois photos maximum peuvent être jointes à une réception.'); return; }
     if (!cameraPermission?.granted) {
@@ -129,12 +142,14 @@ export default function LogisticsScreen() {
   }
 
   async function takePhoto() {
-    if (!cameraRef.current || !editing || photoCount >= 3) return;
+    if (!canManageRequests || !cameraRef.current || !editing || photoCount >= 3) return;
     try {
       const photo = await cameraRef.current.takePictureAsync();
+      if (!photo?.uri) throw new Error('La caméra n’a pas retourné de fichier photo.');
+      const localUri = await persistMedia(photo.uri, 'photo');
       getDatabase().runSync(
         'INSERT INTO medias (entity_type, entity_id, media_type, chemin, note) VALUES (?, ?, ?, ?, ?)',
-        ['demande_logistique', editing.id, 'photo_reception', photo?.uri || '', comment.trim() || null]
+        ['demande_logistique', editing.id, 'photo_reception', localUri, comment.trim() || null]
       );
       setPhotoCount((count) => count + 1);
       setCameraOpen(false);
@@ -144,7 +159,7 @@ export default function LogisticsScreen() {
   }
 
   function saveEdit() {
-    if (!editing) return;
+    if (!canManageRequests || !editing) return;
     const quantity = Number(receivedQuantity);
     if (!Number.isInteger(quantity) || quantity < 0) {
       setError('La quantité reçue doit être un entier positif.');
@@ -170,24 +185,28 @@ export default function LogisticsScreen() {
 
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.pageScroll}
+        contentContainerStyle={styles.content}
+        persistentScrollbar
+        keyboardShouldPersistTaps="handled">
         <PageHeader
           eyebrow="Approvisionnement · Logistique"
           title="Demandes d’équipement"
           subtitle="Formalisez les besoins de l’équipe et suivez leur traitement par la logistique."
-          action={
+          action={canManageRequests ?
             <Pressable style={styles.primaryButton} onPress={() => setFormOpen((open) => !open)}>
               <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor="#ffffff" size={17} />
               <Text style={styles.primaryButtonText}>{formOpen ? 'Fermer' : 'Nouvelle demande'}</Text>
             </Pressable>
-          }
+          : undefined}
         />
 
         <View style={styles.overviewCard}>
           <View style={styles.overviewIcon}><SymbolView name={{ ios: 'shippingbox.fill', android: 'inventory_2', web: 'inventory_2' }} tintColor="#e4ba65" size={22} /></View>
           <View style={styles.overviewCopy}>
             <Text style={styles.overviewTitle}>Suivi des besoins matériels</Text>
-            <Text style={styles.overviewSubtitle}>Toutes les demandes restent traçables depuis leur création jusqu’à leur réception.</Text>
+            <Text style={styles.overviewSubtitle}>{canManageRequests ? 'Toutes les demandes restent traçables depuis leur création jusqu’à leur réception.' : 'Consultez les demandes et suivez leur traitement par la logistique.'}</Text>
           </View>
           <View style={styles.overviewMetric}>
             <Text style={styles.overviewValue}>{pendingCount}</Text>
@@ -195,7 +214,7 @@ export default function LogisticsScreen() {
           </View>
         </View>
 
-        {formOpen && (
+        {canManageRequests && formOpen && (
           <View style={styles.formCard}>
             <View style={styles.formHeading}>
               <View style={styles.formIcon}><SymbolView name={{ ios: 'doc.badge.plus', android: 'post_add', web: 'post_add' }} tintColor="#315f91" size={19} /></View>
@@ -213,7 +232,7 @@ export default function LogisticsScreen() {
             </View>
           </View>
         )}
-        {editing && (
+        {canManageRequests && editing && (
           <View style={styles.formCard}>
             <Text style={styles.formTitle}>Réception et suivi — {editing.numero_demande}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.statusPicker}>
@@ -245,21 +264,17 @@ export default function LogisticsScreen() {
           })}
         </ScrollView>
 
-        <FlatList
-          data={visibleRequests}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={
+        <View style={styles.list}>
+          {visibleRequests.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={styles.emptyIcon}><SymbolView name={{ ios: 'doc.text.magnifyingglass', android: 'search_off', web: 'search_off' }} tintColor="#7f93aa" size={23} /></View>
               <Text style={styles.emptyTitle}>Aucune demande dans cette catégorie</Text>
-              <Text style={styles.emptySubtitle}>Essayez un autre filtre ou créez une nouvelle demande.</Text>
+              <Text style={styles.emptySubtitle}>{canManageRequests ? 'Essayez un autre filtre ou créez une nouvelle demande.' : 'Les demandes accessibles apparaîtront ici.'}</Text>
             </View>
-          }
-          renderItem={({ item }) => {
+          ) : visibleRequests.map((item) => {
             const color = requestStatusColor(item.statut);
             return (
-              <View style={styles.requestCard}>
+              <View key={item.id} style={styles.requestCard}>
                 <View style={styles.requestIcon}><SymbolView name={{ ios: 'doc.text.fill', android: 'description', web: 'description' }} tintColor="#47749e" size={19} /></View>
                 <View style={styles.requestInfo}>
                   <View style={styles.requestTitleLine}>
@@ -275,13 +290,13 @@ export default function LogisticsScreen() {
                     <Text style={styles.requestMeta}>{new Date(item.date_demande).toLocaleDateString()}</Text>
                   </View>
                 </View>
-                {item.statut === 'Brouillon' && <Pressable style={styles.submitButton} onPress={() => submit(item)}><Text style={styles.submitText}>Soumettre</Text><SymbolView name={{ ios: 'arrow.up.right', android: 'north_east', web: 'north_east' }} tintColor="#315f91" size={13} /></Pressable>}
-                <Pressable style={styles.submitButton} onPress={() => openEdit(item)}><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor="#315f91" size={13} /><Text style={styles.submitText}>Modifier</Text></Pressable>
+                {canManageRequests && item.statut === 'Brouillon' && <Pressable style={styles.submitButton} onPress={() => submit(item)}><Text style={styles.submitText}>Soumettre</Text><SymbolView name={{ ios: 'arrow.up.right', android: 'north_east', web: 'north_east' }} tintColor="#315f91" size={13} /></Pressable>}
+                {canManageRequests && <Pressable style={styles.submitButton} onPress={() => openEdit(item)}><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor="#315f91" size={13} /><Text style={styles.submitText}>Modifier</Text></Pressable>}
               </View>
             );
-          }}
-        />
-      </View>
+          })}
+        </View>
+      </ScrollView>
       <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
         <View style={styles.cameraPage}>
           <CameraView ref={cameraRef} style={styles.camera} facing="back" />
@@ -297,7 +312,8 @@ export default function LogisticsScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f4f7fb' },
-  content: { flex: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 28, paddingTop: 26, paddingBottom: 20 },
+  pageScroll: { flex: 1 },
+  content: { flexGrow: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 110, gap: 8 },
   primaryButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 15, borderRadius: 9, backgroundColor: '#245b8f' },
   primaryButtonText: { color: '#ffffff', fontWeight: '900', fontSize: 10 },
   overviewCard: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 17, backgroundColor: '#173b5f', borderRadius: 15, marginBottom: 19 },

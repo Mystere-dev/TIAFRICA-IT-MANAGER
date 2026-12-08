@@ -1,17 +1,108 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { getDatabase } from '@/database';
 import { PageHeader } from '@/components/ui/page-header';
+import { persistMedia } from '@/services/media-storage';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as Contacts from 'expo-contacts';
+import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder } from 'expo-audio';
+import { WebView } from 'react-native-webview';
+import { getPhoneContacts } from '@/services/phone-contacts';
+import { canManageLogisticsRequests, loadSessionUser } from '@/services/auth/session';
 
-type Intervention = { id: number; equipement: string | null; equipement_id: number | null; type_intervention: string; statut: string; description_probleme: string | null; diagnostic: string | null; actions_effectuees: string | null; resultat: string | null; latitude: number | null; longitude: number | null; date_intervention: string };
+type MediaAttachment = { id: number; media_type: string; chemin: string; note: string | null };
+type Intervention = { id: number; equipement: string | null; equipement_id: number | null; type_intervention: string; statut: string; description_probleme: string | null; diagnostic: string | null; actions_effectuees: string | null; resultat: string | null; latitude: number | null; longitude: number | null; date_intervention: string; medias: MediaAttachment[] };
+type MediaPhase = 'before' | 'after';
+type MediaKind = 'photo' | 'memo';
 const filters = ['Toutes', 'En attente', 'En cours', 'Terminée', 'Non résolue'];
+
+function categoryMediaType(kind: MediaKind, phase: MediaPhase) {
+  return `${kind}_${phase}`;
+}
+
+function MemoPlayer({ uri }: { uri: string }) {
+  const player = useAudioPlayer(uri);
+  const status = useAudioPlayerStatus(player);
+  const duration = Number.isFinite(status.duration) ? Math.round(status.duration) : 0;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={status.playing ? 'Mettre le mémo en pause' : 'Écouter le mémo vocal'}
+      disabled={!status.isLoaded}
+      style={[styles.memoPlayer, !status.isLoaded && styles.memoPlayerDisabled]}
+      onPress={() => status.playing ? player.pause() : player.play()}>
+      <SymbolView name={{ ios: status.playing ? 'pause.fill' : 'play.fill', android: status.playing ? 'pause' : 'play_arrow', web: status.playing ? 'pause' : 'play_arrow' }} tintColor="#315f91" size={17} />
+      <Text style={styles.memoPlayerText}>{status.isLoaded ? `${status.playing ? 'Lecture en cours' : 'Écouter le mémo'}${duration ? ` · ${duration} s` : ''}` : 'Chargement du mémo…'}</Text>
+    </Pressable>
+  );
+}
+
+function InterventionMediaSection({
+  phase,
+  photos,
+  memos,
+  recording,
+  recordingBlocked,
+  onTakePhoto,
+  onImportPhotos,
+  onToggleRecording,
+  onPreview,
+}: {
+  phase: MediaPhase;
+  photos: MediaAttachment[];
+  memos: MediaAttachment[];
+  recording: boolean;
+  recordingBlocked: boolean;
+  onTakePhoto: (phase: MediaPhase) => void;
+  onImportPhotos: (phase: MediaPhase) => void;
+  onToggleRecording: (phase: MediaPhase) => void;
+  onPreview: (uri: string) => void;
+}) {
+  const phaseLabel = phase === 'before' ? 'Avant l’intervention' : 'Après l’intervention';
+
+  return (
+    <View style={styles.phaseCard}>
+      <Text style={styles.phaseTitle}>{phaseLabel}</Text>
+      <View style={styles.mediaGroup}>
+        <Text style={styles.mediaGroupTitle}>Photos · {photos.length}/2</Text>
+        <View style={styles.nativeActions}>
+          <Pressable disabled={photos.length >= 2} style={[styles.nativeButton, photos.length >= 2 && styles.nativeButtonDisabled]} onPress={() => onTakePhoto(phase)}>
+            <Text style={styles.nativeButtonText}>Prendre une photo</Text>
+          </Pressable>
+          <Pressable disabled={photos.length >= 2} style={[styles.nativeButton, photos.length >= 2 && styles.nativeButtonDisabled]} onPress={() => onImportPhotos(phase)}>
+            <Text style={styles.nativeButtonText}>Importer de la galerie</Text>
+          </Pressable>
+        </View>
+        {!!photos.length && (
+          <View style={styles.photoGrid}>
+            {photos.map((photo) => (
+              <Pressable key={photo.id} accessibilityRole="button" accessibilityLabel="Agrandir la photo" onPress={() => onPreview(photo.chemin)}>
+                <Image source={{ uri: photo.chemin }} style={styles.attachmentImage} accessibilityLabel="Photo de l’équipement" />
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
+      <View style={styles.mediaGroup}>
+        <Text style={styles.mediaGroupTitle}>Mémos vocaux · {memos.length}/2</Text>
+        <View style={styles.attachmentList}>
+          {memos.map((memo) => <MemoPlayer key={memo.id} uri={memo.chemin} />)}
+        </View>
+        <Pressable
+          disabled={recordingBlocked || (memos.length >= 2 && !recording)}
+          style={[styles.nativeButton, styles.recordButton, (recordingBlocked || (memos.length >= 2 && !recording)) && styles.nativeButtonDisabled]}
+          onPress={() => onToggleRecording(phase)}>
+          <Text style={styles.nativeButtonText}>{recording ? 'Arrêter le mémo' : 'Enregistrer un mémo'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 function badgeColor(status: string) {
   if (status === 'Terminée') return { bg: '#e8f5ee', color: '#287654' };
@@ -21,7 +112,6 @@ function badgeColor(status: string) {
 }
 
 export default function InterventionsScreen() {
-  const { height } = useWindowDimensions();
   const [items, setItems] = useState<Intervention[]>([]);
   const [problem, setProblem] = useState('');
   const [type, setType] = useState('Diagnostic');
@@ -36,23 +126,41 @@ export default function InterventionsScreen() {
   const [result, setResult] = useState('');
   const [editStatus, setEditStatus] = useState('En attente');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraPhase, setCameraPhase] = useState<MediaPhase>('before');
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const audioRecorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, directory: 'document' });
-  const [recording, setRecording] = useState(false);
-  const [voicePath, setVoicePath] = useState('');
+  const [recordingPhase, setRecordingPhase] = useState<MediaPhase | null>(null);
+  const [mapUri, setMapUri] = useState('');
+  const [previewUri, setPreviewUri] = useState('');
+  const [canImportContacts, setCanImportContacts] = useState(false);
 
   const load = useCallback(() => {
-    setItems(getDatabase().getAllSync<Intervention>(
+    const interventions = getDatabase().getAllSync<Omit<Intervention, 'medias'>>(
       `SELECT i.id, i.equipement_id, e.nom AS equipement, i.type_intervention, i.statut, i.description_probleme,
               i.diagnostic, i.actions_effectuees, i.resultat, i.latitude, i.longitude, i.date_intervention
        FROM interventions i LEFT JOIN equipements e ON e.id = i.equipement_id ORDER BY i.id DESC`
-    ));
+    );
+    const media = getDatabase().getAllSync<MediaAttachment & { entity_id: number }>(
+      `SELECT id, entity_id, media_type, chemin, note FROM medias
+       WHERE entity_type = 'intervention' ORDER BY id`
+    );
+    const mediaByIntervention = new Map<number, MediaAttachment[]>();
+    for (const attachment of media) {
+      const current = mediaByIntervention.get(attachment.entity_id) ?? [];
+      current.push(attachment);
+      mediaByIntervention.set(attachment.entity_id, current);
+    }
+    setItems(interventions.map((item) => ({ ...item, medias: mediaByIntervention.get(item.id) ?? [] })));
     setEquipments(getDatabase().getAllSync<{ id: number; nom: string }>('SELECT id, nom FROM equipements ORDER BY nom'));
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => {
+    loadSessionUser().then((session) => setCanImportContacts(canManageLogisticsRequests(session?.role)));
+  }, []);
 
   const visibleItems = useMemo(() => filter === 'Toutes' ? items : items.filter((item) => item.statut === filter), [filter, items]);
+  const legacyAttachments = editing?.medias.filter((media) => media.media_type === 'photo' || media.media_type === 'memo_vocal') ?? [];
 
   function add() {
     if (!problem.trim()) { setError('Décrivez le problème avant de créer l’intervention.'); return; }
@@ -81,7 +189,12 @@ export default function InterventionsScreen() {
   }
 
   function openEdit(item: Intervention) {
+    if (recordingPhase) {
+      setError('Arrêtez le mémo vocal avant de changer d’intervention.');
+      return;
+    }
     setEditing(item);
+    setMapUri('');
     setEquipmentId(item.equipement_id ? String(item.equipement_id) : '');
     setType(item.type_intervention);
     setProblem(item.description_probleme || '');
@@ -93,6 +206,7 @@ export default function InterventionsScreen() {
 
   function saveEdit() {
     if (!editing) return;
+    if (recordingPhase) { setError('Arrêtez le mémo vocal avant d’enregistrer l’intervention.'); return; }
     if (!problem.trim()) { setError('Décrivez le problème ou l’incident.'); return; }
     try {
       getDatabase().runSync(
@@ -125,20 +239,17 @@ export default function InterventionsScreen() {
   }
 
   async function importTechnicians() {
+    if (!canImportContacts) return;
     if (Platform.OS === 'web') { setError('Les contacts téléphoniques sont disponibles sur mobile.'); return; }
     try {
-      const permission = await Contacts.requestPermissionsAsync();
-      if (!permission.granted) { setError('Autorisation des contacts refusée.'); return; }
-      const response = await Contacts.getContactsAsync({ fields: [Contacts.Fields.Name, Contacts.Fields.PhoneNumbers, Contacts.Fields.Emails] });
+      const contacts = await getPhoneContacts();
       let imported = 0;
       getDatabase().withTransactionSync(() => {
-        for (const contact of response.data) {
+        for (const contact of contacts) {
           if (!contact.name) continue;
-          const phone = contact.phoneNumbers?.[0]?.number || null;
-          const email = contact.emails?.[0]?.email || null;
           getDatabase().runSync(
             'INSERT OR IGNORE INTO techniciens (nom, telephone, email, role) VALUES (?, ?, ?, ?)',
-            [contact.name, phone, email, 'Technicien']
+            [contact.name, contact.phone, contact.email, 'Technicien']
           );
           imported += 1;
         }
@@ -156,17 +267,75 @@ export default function InterventionsScreen() {
       'SELECT latitude, longitude FROM interventions WHERE id = ?',
       [editing.id]
     );
-    if (!row?.latitude || !row.longitude) { setError('Capturez d’abord la position GPS.'); return; }
-    await Linking.openURL(`https://www.google.com/maps?q=${row.latitude},${row.longitude}`);
+    if (row?.latitude == null || row.longitude == null) { setError('Capturez d’abord la position GPS.'); return; }
+    const offset = 0.005;
+    const bounds = [row.longitude - offset, row.latitude - offset, row.longitude + offset, row.latitude + offset].join(',');
+    setMapUri(`https://www.openstreetmap.org/export/embed.html?bbox=${bounds}&layer=mapnik&marker=${row.latitude}%2C${row.longitude}`);
   }
 
-  async function openCamera() {
+  function getMediaCount(kind: MediaKind, phase: MediaPhase) {
+    const type = categoryMediaType(kind, phase);
+    return editing?.medias.filter((media) => media.media_type === type).length ?? 0;
+  }
+
+  async function openCamera(phase: MediaPhase) {
     if (Platform.OS === 'web') { setError('La caméra est disponible depuis l’application mobile.'); return; }
-    if (!cameraPermission?.granted) {
-      const permission = await requestCameraPermission();
-      if (!permission.granted) { setError('Autorisation caméra refusée.'); return; }
+    if (getMediaCount('photo', phase) >= 2) {
+      setError(`Deux photos maximum sont autorisées ${phase === 'before' ? 'avant' : 'après'} l’intervention.`);
+      return;
     }
-    setCameraOpen(true);
+    try {
+      if (!cameraPermission?.granted) {
+        const permission = await requestCameraPermission();
+        if (!permission.granted) { setError('Autorisation caméra refusée.'); return; }
+      }
+      setCameraPhase(phase);
+      setCameraOpen(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+
+  async function importPhotos(phase: MediaPhase) {
+    if (!editing) return;
+    const remaining = 2 - getMediaCount('photo', phase);
+    if (remaining <= 0) {
+      setError(`Deux photos maximum sont autorisées ${phase === 'before' ? 'avant' : 'après'} l’intervention.`);
+      return;
+    }
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      const assets = result.assets.slice(0, remaining);
+      const storedUris = await Promise.all(assets.map((asset) => persistMedia(asset.uri, 'photo')));
+      getDatabase().withTransactionSync(() => {
+        for (const uri of storedUris) {
+          getDatabase().runSync(
+            'INSERT INTO medias (entity_type, entity_id, media_type, chemin) VALUES (?, ?, ?, ?)',
+            ['intervention', editing.id, categoryMediaType('photo', phase), uri]
+          );
+        }
+      });
+      refreshEditingMedia(editing.id);
+      load();
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
+
+  function refreshEditingMedia(interventionId: number) {
+    const medias = getDatabase().getAllSync<MediaAttachment>(
+      `SELECT id, media_type, chemin, note FROM medias
+       WHERE entity_type = 'intervention' AND entity_id = ? ORDER BY id`,
+      [interventionId]
+    );
+    setEditing((current) => current?.id === interventionId ? { ...current, medias } : current);
   }
 
   async function takePhoto() {
@@ -174,30 +343,50 @@ export default function InterventionsScreen() {
     try {
       const photo = await cameraRef.current.takePictureAsync();
       if (!photo) return;
+      if (getMediaCount('photo', cameraPhase) >= 2) {
+        setError(`Deux photos maximum sont autorisées ${cameraPhase === 'before' ? 'avant' : 'après'} l’intervention.`);
+        setCameraOpen(false);
+        return;
+      }
+      const localUri = await persistMedia(photo.uri, 'photo');
       getDatabase().runSync(
         'INSERT INTO medias (entity_type, entity_id, media_type, chemin) VALUES (?, ?, ?, ?)',
-        ['intervention', editing.id, 'photo', photo.uri]
+        ['intervention', editing.id, categoryMediaType('photo', cameraPhase), localUri]
       );
+      refreshEditingMedia(editing.id);
+      load();
+      setError('');
       setCameraOpen(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   }
 
-  async function toggleRecording() {
+  async function toggleRecording(phase: MediaPhase) {
     if (Platform.OS === 'web') { setError('Le microphone est disponible depuis l’application mobile.'); return; }
     try {
-      if (recording) {
+      if (recordingPhase) {
+        if (recordingPhase !== phase) return;
+        const completedPhase = recordingPhase;
         await audioRecorder.stop();
+        setRecordingPhase(null);
         const uri = audioRecorder.uri;
         if (uri) {
-          setVoicePath(uri);
+          const localUri = await persistMedia(uri, 'audio');
           if (editing) getDatabase().runSync(
             'INSERT INTO medias (entity_type, entity_id, media_type, chemin) VALUES (?, ?, ?, ?)',
-            ['intervention', editing.id, 'memo_vocal', uri]
+            ['intervention', editing.id, categoryMediaType('memo', completedPhase), localUri]
           );
+          if (editing) {
+            refreshEditingMedia(editing.id);
+            load();
+          }
         }
-        setRecording(false);
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        return;
+      }
+      if (getMediaCount('memo', phase) >= 2) {
+        setError(`Deux mémos maximum sont autorisés ${phase === 'before' ? 'avant' : 'après'} l’intervention.`);
         return;
       }
       const permission = await AudioModule.requestRecordingPermissionsAsync();
@@ -205,7 +394,7 @@ export default function InterventionsScreen() {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
-      setRecording(true);
+      setRecordingPhase(phase);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -213,7 +402,11 @@ export default function InterventionsScreen() {
 
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.pageScroll}
+        contentContainerStyle={styles.content}
+        persistentScrollbar
+        keyboardShouldPersistTaps="handled">
         <PageHeader
           eyebrow="Support · Suivi technique"
           title="Interventions"
@@ -247,14 +440,8 @@ export default function InterventionsScreen() {
             </View>
           </View>
         )}
-        {(editing || formOpen) && (
-          <View style={[styles.formCard, editing && { height: Math.max(220, Math.min(500, height - 180)) }]}>
-            <ScrollView 
-              style={styles.formScrollView}
-              contentContainerStyle={styles.formScrollContent}
-              showsVerticalScrollIndicator={true}
-              keyboardShouldPersistTaps="handled"
-            >
+        {editing && (
+          <View style={styles.formCard}>
               <Text style={styles.formTitle}>{editing ? 'Modifier l’intervention' : 'Intervention détaillée'}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.equipmentPicker}>
                 {equipments.map((item) => (
@@ -270,12 +457,40 @@ export default function InterventionsScreen() {
                   <TextInput value={result} onChangeText={setResult} placeholder="Résultat / conclusion" placeholderTextColor="#a1adbb" style={[styles.input, styles.descriptionInput]} multiline />
                   <View style={styles.nativeActions}>
                     <Pressable style={styles.nativeButton} onPress={captureLocation}><Text style={styles.nativeButtonText}>Position GPS</Text></Pressable>
-                    <Pressable style={styles.nativeButton} onPress={openCamera}><Text style={styles.nativeButtonText}>Prendre une photo</Text></Pressable>
-                    <Pressable style={styles.nativeButton} onPress={toggleRecording}><Text style={styles.nativeButtonText}>{recording ? 'Arrêter le mémo' : 'Mémo vocal'}</Text></Pressable>
-                    <Pressable style={styles.nativeButton} onPress={importTechnicians}><Text style={styles.nativeButtonText}>Importer des contacts</Text></Pressable>
+                    {canImportContacts && <Pressable style={styles.nativeButton} onPress={importTechnicians}><Text style={styles.nativeButtonText}>Importer des contacts</Text></Pressable>}
                     <Pressable style={styles.nativeButton} onPress={openLocationMap}><Text style={styles.nativeButtonText}>Afficher sur Maps</Text></Pressable>
                   </View>
-                  {!!voicePath && <Text style={styles.nativeInfo}>Mémo vocal enregistré sur l’appareil.</Text>}
+                  {(['before', 'after'] as const).map((phase) => (
+                    <InterventionMediaSection
+                      key={phase}
+                      phase={phase}
+                      photos={editing.medias.filter((media) => media.media_type === categoryMediaType('photo', phase))}
+                      memos={editing.medias.filter((media) => media.media_type === categoryMediaType('memo', phase))}
+                      recording={recordingPhase === phase}
+                      recordingBlocked={!!recordingPhase && recordingPhase !== phase}
+                      onTakePhoto={openCamera}
+                      onImportPhotos={importPhotos}
+                      onToggleRecording={toggleRecording}
+                      onPreview={setPreviewUri}
+                    />
+                  ))}
+                  {!!legacyAttachments.length && (
+                    <View style={styles.attachments}>
+                      <Text style={styles.attachmentsTitle}>Pièces jointes d’anciennes interventions</Text>
+                      <View style={styles.attachmentList}>
+                        {legacyAttachments.map((media) => media.media_type === 'photo' ? (
+                          <View key={media.id} style={styles.photoAttachment}>
+                            <Pressable accessibilityRole="button" accessibilityLabel="Agrandir la photo" onPress={() => setPreviewUri(media.chemin)}>
+                              <Image source={{ uri: media.chemin }} style={styles.attachmentImage} accessibilityLabel="Photo de l’équipement" />
+                            </Pressable>
+                            {!!media.note && <Text style={styles.attachmentNote}>{media.note}</Text>}
+                          </View>
+                        ) : (
+                          <MemoPlayer key={media.id} uri={media.chemin} />
+                        ))}
+                      </View>
+                    </View>
+                  )}
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.equipmentPicker}>
                     {filters.slice(1).map((status) => (
                       <Pressable key={status} onPress={() => setEditStatus(status)} style={[styles.filterChip, editStatus === status && styles.activeFilterChip]}>
@@ -285,12 +500,14 @@ export default function InterventionsScreen() {
                   </ScrollView>
                   {!!error && <Text style={styles.error}>{error}</Text>}
                   <View style={styles.formActions}>
-                    <Pressable style={styles.cancelButton} onPress={() => { setEditing(null); setError(''); }}><Text style={styles.cancelText}>Annuler</Text></Pressable>
+                    <Pressable style={styles.cancelButton} onPress={() => {
+                      if (recordingPhase) { setError('Arrêtez le mémo vocal avant de fermer cette intervention.'); return; }
+                      setEditing(null); setError('');
+                    }}><Text style={styles.cancelText}>Annuler</Text></Pressable>
                     <Pressable style={styles.primaryButton} onPress={saveEdit}><Text style={styles.primaryButtonText}>Enregistrer les modifications</Text></Pressable>
                   </View>
                 </>
               )}
-            </ScrollView>
           </View>
         )}
         <View style={styles.listHeading}>
@@ -303,20 +520,17 @@ export default function InterventionsScreen() {
             return <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, active && styles.activeFilterChip]}><Text style={[styles.filterText, active && styles.activeFilterText]}>{item}</Text></Pressable>;
           })}
         </ScrollView>
-        <FlatList
-          data={visibleItems}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={<View style={styles.emptyState}><View style={styles.emptyIcon}><SymbolView name={{ ios: 'checkmark.seal', android: 'task_alt', web: 'task_alt' }} tintColor="#7f93aa" size={24} /></View><Text style={styles.emptyTitle}>Aucune intervention dans cette vue</Text><Text style={styles.emptySubtitle}>Les nouveaux tickets apparaîtront ici.</Text></View>}
-          renderItem={({ item }) => {
+        <View style={styles.list}>
+          {visibleItems.length === 0 ? <View style={styles.emptyState}><View style={styles.emptyIcon}><SymbolView name={{ ios: 'checkmark.seal', android: 'task_alt', web: 'task_alt' }} tintColor="#7f93aa" size={24} /></View><Text style={styles.emptyTitle}>Aucune intervention dans cette vue</Text><Text style={styles.emptySubtitle}>Les nouveaux tickets apparaîtront ici.</Text></View> : visibleItems.map((item) => {
             const color = badgeColor(item.statut);
             return (
-              <View style={styles.itemCard}>
+              <View key={item.id} style={styles.itemCard}>
                 <View style={styles.itemIcon}><SymbolView name={{ ios: 'wrench.and.screwdriver.fill', android: 'build', web: 'build' }} tintColor="#47749e" size={19} /></View>
                 <View style={styles.itemInfo}>
                   <View style={styles.titleLine}><Text style={styles.itemTitle}>{item.description_probleme || item.type_intervention}</Text><View style={[styles.badge, { backgroundColor: color.bg }]}><Text style={[styles.badgeText, { color: color.color }]}>{item.statut}</Text></View></View>
                   <Text style={styles.itemEquipment}>{item.equipement || 'Équipement à associer'} · {item.type_intervention}</Text>
                   <Text style={styles.itemDate}>{new Date(item.date_intervention).toLocaleDateString()} · Ticket #{String(item.id).padStart(4, '0')}</Text>
+                  {!!item.medias.length && <Text style={styles.itemAttachments}>{item.medias.length} pièce(s) jointe(s)</Text>}
                 </View>
                 {item.statut !== 'Terminée' && <Pressable style={styles.resolveButton} onPress={() => complete(item)}><SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} tintColor="#287654" size={16} /><Text style={styles.resolveText}>Clôturer</Text></Pressable>}
                 <Pressable accessibilityRole="button" accessibilityLabel={`Modifier l’intervention ${item.id}`} style={styles.resolveButton} onPress={() => openEdit(item)}>
@@ -325,9 +539,9 @@ export default function InterventionsScreen() {
                 </Pressable>
               </View>
             );
-          }}
-        />
-      </View>
+          })}
+        </View>
+      </ScrollView>
       <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
         <View style={styles.cameraPage}>
           <CameraView ref={cameraRef} style={styles.camera} facing="back" />
@@ -337,13 +551,39 @@ export default function InterventionsScreen() {
           </View>
         </View>
       </Modal>
+      <Modal visible={!!previewUri} animationType="fade" presentationStyle="fullScreen" onRequestClose={() => setPreviewUri('')}>
+        <SafeAreaView style={styles.previewPage}>
+          <View style={styles.previewHeader}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Retour à l’intervention" style={styles.previewClose} onPress={() => setPreviewUri('')}>
+              <SymbolView name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }} tintColor="#ffffff" size={18} />
+              <Text style={styles.previewCloseText}>Retour à l’intervention</Text>
+            </Pressable>
+          </View>
+          <View style={styles.previewContent}>
+            {!!previewUri && <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />}
+          </View>
+        </SafeAreaView>
+      </Modal>
+      <Modal visible={!!mapUri} animationType="slide" onRequestClose={() => setMapUri('')}>
+        <SafeAreaView style={styles.mapPage}>
+          <View style={styles.mapHeader}>
+            <Text style={styles.mapTitle}>Position de l’intervention</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Fermer la carte" style={styles.mapClose} onPress={() => setMapUri('')}>
+              <Text style={styles.mapCloseText}>Fermer</Text>
+            </Pressable>
+          </View>
+          {!!mapUri && <WebView source={{ uri: mapUri }} style={styles.map} />}
+          <Text style={styles.mapFootnote}>Carte OpenStreetMap · connexion Internet requise</Text>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f4f7fb' },
-  content: { flex: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 28, paddingTop: 26, paddingBottom: 20 },
+  pageScroll: { flex: 1 },
+  content: { flexGrow: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 110, gap: 8 },
   primaryButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 15, borderRadius: 9, backgroundColor: '#245b8f' },
   primaryButtonText: { color: '#ffffff', fontWeight: '900', fontSize: 10 },
   metrics: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, paddingHorizontal: 18, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e7edf3', borderRadius: 13, marginBottom: 17 },
@@ -351,9 +591,7 @@ const styles = StyleSheet.create({
   metricValue: { color: '#183653', fontSize: 19, fontWeight: '900' },
   metricLabel: { color: '#8896a7', fontSize: 9, marginTop: 3 },
   metricDivider: { width: 1, height: 30, backgroundColor: '#e9eef3' },
-  formCard: { maxHeight: 500, borderRadius: 15, borderWidth: 1, borderColor: '#e3eaf2', backgroundColor: '#ffffff', marginBottom: 18, overflow: 'hidden' },
-  formScrollView: { flex: 1 },
-  formScrollContent: { padding: 18, paddingBottom: 24 },
+  formCard: { borderRadius: 15, borderWidth: 1, borderColor: '#e3eaf2', backgroundColor: '#ffffff', marginBottom: 18, padding: 18 },
   formHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
   formIcon: { width: 37, height: 37, borderRadius: 11, backgroundColor: '#eaf1f8', alignItems: 'center', justifyContent: 'center' },
   formCopy: { flex: 1 },
@@ -384,13 +622,36 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 8, fontWeight: '900' },
   itemEquipment: { color: '#718399', fontSize: 9, marginTop: 5 },
   itemDate: { color: '#9aa6b4', fontSize: 9, marginTop: 4 },
+  itemAttachments: { color: '#315f91', fontSize: 9, fontWeight: '800', marginTop: 4 },
   resolveButton: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#eaf5ef' },
   resolveText: { color: '#287654', fontSize: 9, fontWeight: '900' },
   equipmentPicker: { gap: 7, paddingVertical: 9 },
   nativeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 10 },
   nativeButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#edf3f9' },
   nativeButtonText: { color: '#315f91', fontSize: 9, fontWeight: '900' },
-  nativeInfo: { color: '#287654', fontSize: 9, marginBottom: 8 },
+  nativeButtonDisabled: { opacity: 0.45 },
+  phaseCard: { gap: 10, padding: 13, marginBottom: 10, borderRadius: 11, borderWidth: 1, borderColor: '#e2eaf2', backgroundColor: '#fbfcfe' },
+  phaseTitle: { color: '#183653', fontSize: 11, fontWeight: '900' },
+  mediaGroup: { gap: 7 },
+  mediaGroupTitle: { color: '#526b85', fontSize: 10, fontWeight: '900' },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  recordButton: { alignSelf: 'flex-start' },
+  attachments: { padding: 12, marginBottom: 10, borderRadius: 10, backgroundColor: '#f5f8fb', borderWidth: 1, borderColor: '#e5ebf2' },
+  attachmentsTitle: { color: '#29435e', fontSize: 10, fontWeight: '900', marginBottom: 9 },
+  attachmentList: { gap: 8 },
+  photoAttachment: { alignSelf: 'flex-start', maxWidth: '100%' },
+  attachmentImage: { width: 180, height: 130, borderRadius: 8, backgroundColor: '#e8eef5' },
+  attachmentNote: { color: '#718399', fontSize: 9, marginTop: 4 },
+  memoPlayer: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#eaf1f8' },
+  memoPlayerDisabled: { opacity: 0.55 },
+  memoPlayerText: { color: '#315f91', fontSize: 10, fontWeight: '800' },
+  mapPage: { flex: 1, backgroundColor: '#f4f7fb' },
+  mapHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  mapTitle: { color: '#183653', fontSize: 14, fontWeight: '900' },
+  mapClose: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#eaf1f8' },
+  mapCloseText: { color: '#315f91', fontSize: 10, fontWeight: '800' },
+  map: { flex: 1 },
+  mapFootnote: { padding: 9, textAlign: 'center', color: '#718399', fontSize: 9 },
   cameraPage: { flex: 1, backgroundColor: '#111827' },
   camera: { flex: 1 },
   cameraActions: { height: 110, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: '#111827' },
@@ -398,6 +659,12 @@ const styles = StyleSheet.create({
   cameraButtonText: { color: '#fff', fontSize: 11, fontWeight: '800' },
   cameraCapture: { width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   cameraCaptureInner: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#fff' },
+  previewPage: { flex: 1, backgroundColor: '#101820' },
+  previewHeader: { minHeight: 58, justifyContent: 'center', paddingHorizontal: 12 },
+  previewClose: { minHeight: 42, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8, paddingHorizontal: 13, borderRadius: 9, backgroundColor: '#263445' },
+  previewCloseText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  previewContent: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', padding: 10 },
+  previewImage: { flex: 1, width: '100%' },
   emptyState: { alignItems: 'center', paddingVertical: 34, paddingHorizontal: 20, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: '#d8e1eb', backgroundColor: '#ffffff' },
   emptyIcon: { width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: '#edf3f9' },
   emptyTitle: { color: '#29435e', fontWeight: '900', fontSize: 12, marginTop: 11 },

@@ -1,21 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as Network from 'expo-network';
+import { useNetworkState } from 'expo-network';
 import { SymbolView } from 'expo-symbols';
 import { PageHeader } from '@/components/ui/page-header';
 
 export default function SupervisionScreen() {
-  const [network, setNetwork] = useState<Network.NetworkState | null>(null);
+  const network = useNetworkState();
   const [result, setResult] = useState<{ ip?: string; status?: number; elapsed?: number; error?: string; json?: string }>({});
   const [loading, setLoading] = useState(false);
-  const [networkError, setNetworkError] = useState('');
-
-  useEffect(() => {
-    Network.getNetworkStateAsync()
-      .then(setNetwork)
-      .catch((reason: unknown) => setNetworkError(reason instanceof Error ? reason.message : String(reason)));
-  }, []);
 
   async function diagnose() {
     setLoading(true);
@@ -35,7 +28,7 @@ export default function SupervisionScreen() {
 
   return (
     <SafeAreaView style={styles.page}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} persistentScrollbar>
         <PageHeader
           eyebrow="Diagnostic · Connectivité"
           title="Supervision réseau"
@@ -44,10 +37,14 @@ export default function SupervisionScreen() {
         <View style={styles.statusBanner}>
           <View style={[styles.statusIndicator, { backgroundColor: network?.isConnected ? '#45b585' : '#c45b55' }]} />
           <View style={styles.bannerCopy}>
-            <Text style={styles.bannerTitle}>{network?.isConnected ? 'Appareil connecté' : 'Connexion non confirmée'}</Text>
+            <Text style={styles.bannerTitle}>
+              {network.isConnected === undefined
+                ? 'État de connexion en cours de détection'
+                : network.isConnected ? 'Appareil connecté' : 'Appareil déconnecté'}
+            </Text>
             <Text style={styles.bannerDescription}>Informations réseau fournies par le système de l’appareil.</Text>
           </View>
-          <View style={styles.connectionBadge}><Text style={styles.connectionBadgeText}>{network?.type || 'Chargement'}</Text></View>
+          <View style={styles.connectionBadge}><Text style={styles.connectionBadgeText}>{network.type || 'Inconnu'}</Text></View>
         </View>
         <View style={styles.cardsRow}>
           <View style={styles.card}>
@@ -55,10 +52,10 @@ export default function SupervisionScreen() {
               <View style={styles.cardIcon}><SymbolView name={{ ios: 'wifi', android: 'wifi', web: 'wifi' }} tintColor="#315f91" size={19} /></View>
               <Text style={styles.sectionTitle}>État de la connexion</Text>
             </View>
-            <View style={styles.detailRow}><Text style={styles.detailLabel}>Réseau</Text><Text style={styles.detailValue}>{network?.type || 'Indisponible'}</Text></View>
-            <View style={styles.detailRow}><Text style={styles.detailLabel}>Internet</Text><Text style={[styles.detailValue, network?.isInternetReachable ? styles.good : styles.neutral]}>{network?.isInternetReachable ? 'Accessible' : 'Non confirmé'}</Text></View>
-            <View style={styles.detailRow}><Text style={styles.detailLabel}>Adresse IP locale</Text><Text style={styles.detailValue}>{network?.isConnected ? 'Selon disponibilité système' : '—'}</Text></View>
-            {!!networkError && <Text style={styles.error}>{networkError}</Text>}
+            <View style={styles.detailRow}><Text style={styles.detailLabel}>Réseau</Text><Text style={styles.detailValue}>{network.type || 'Indisponible'}</Text></View>
+            <View style={styles.detailRow}><Text style={styles.detailLabel}>Internet</Text><Text style={[styles.detailValue, network.isInternetReachable ? styles.good : styles.neutral]}>{network.isInternetReachable === undefined ? 'Non déterminé' : network.isInternetReachable ? 'Accessible' : 'Inaccessible'}</Text></View>
+            <View style={styles.detailRow}><Text style={styles.detailLabel}>État</Text><Text style={styles.detailValue}>{network.isConnected === undefined ? 'Détection…' : network.isConnected ? 'Connecté' : 'Déconnecté'}</Text></View>
+            <View style={styles.detailRow}><Text style={styles.detailLabel}>Force du signal</Text><Text style={styles.detailValue}>Non fournie par expo-network</Text></View>
           </View>
           <View style={styles.card}>
             <View style={styles.cardHeader}>
@@ -92,7 +89,7 @@ export default function SupervisionScreen() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f4f7fb' },
-  content: { width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 28, paddingTop: 26, paddingBottom: 30 },
+  content: { flexGrow: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 110, gap: 8 },
   statusBanner: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15, borderRadius: 14, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e7edf3', marginBottom: 16 },
   statusIndicator: { width: 10, height: 10, borderRadius: 5 },
   bannerCopy: { flex: 1 },

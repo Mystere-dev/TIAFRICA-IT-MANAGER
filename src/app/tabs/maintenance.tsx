@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -102,7 +102,11 @@ export default function MaintenanceScreen() {
 
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.pageScroll}
+        contentContainerStyle={styles.content}
+        persistentScrollbar
+        keyboardShouldPersistTaps="handled">
         <PageHeader
           eyebrow="Prévention · Planification"
           title="Maintenances"
@@ -162,16 +166,12 @@ export default function MaintenanceScreen() {
             return <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, active && styles.activeFilterChip]}><Text style={[styles.filterText, active && styles.activeFilterText]}>{item}</Text></Pressable>;
           })}
         </ScrollView>
-        <FlatList
-          data={visibleItems}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={<View style={styles.emptyState}><View style={styles.emptyIcon}><SymbolView name={{ ios: 'calendar.badge.checkmark', android: 'event_available', web: 'event_available' }} tintColor="#7f93aa" size={24} /></View><Text style={styles.emptyTitle}>Aucune maintenance planifiée</Text><Text style={styles.emptySubtitle}>Les prochaines opérations apparaîtront dans ce planning.</Text></View>}
-          renderItem={({ item }) => {
+        <View style={styles.list}>
+          {visibleItems.length === 0 ? <View style={styles.emptyState}><View style={styles.emptyIcon}><SymbolView name={{ ios: 'calendar.badge.checkmark', android: 'event_available', web: 'event_available' }} tintColor="#7f93aa" size={24} /></View><Text style={styles.emptyTitle}>Aucune maintenance planifiée</Text><Text style={styles.emptySubtitle}>Les prochaines opérations apparaîtront dans ce planning.</Text></View> : visibleItems.map((item) => {
             const status = maintenanceColor(item.statut);
             const date = new Date(item.date_prevue);
             return (
-              <View style={styles.maintenanceCard}>
+              <View key={item.id} style={styles.maintenanceCard}>
                 <View style={styles.dateTile}>
                   <Text style={styles.dateMonth}>{date.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '').toUpperCase()}</Text>
                   <Text style={styles.dateDay}>{date.getDate()}</Text>
@@ -185,16 +185,17 @@ export default function MaintenanceScreen() {
                 <Pressable accessibilityRole="button" accessibilityLabel={`Modifier la maintenance de ${item.equipement}`} style={styles.cancelButton} onPress={() => openEdit(item)}><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor="#315f91" size={15} /></Pressable>
               </View>
             );
-          }}
-        />
-      </View>
+          })}
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f4f7fb' },
-  content: { flex: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 28, paddingTop: 26, paddingBottom: 20 },
+  pageScroll: { flex: 1 },
+  content: { flexGrow: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 110, gap: 8 },
   summary: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, paddingVertical: 13, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e7edf3', borderRadius: 13, marginBottom: 24 },
   summaryBlock: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   summaryIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },

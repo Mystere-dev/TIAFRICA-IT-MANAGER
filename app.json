@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "TIAFRICA IT Manager",
+    "name": "Expose2_TIAFRICA_2023020234_2023020041_2023024299",
     "slug": "tiafrica-it-manager",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -78,7 +78,14 @@
       ],
       "expo-notifications",
       "expo-secure-store",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "TIAFRICA accède à vos photos pour les joindre au rapport d’intervention."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -4,7 +4,11 @@ import * as SecureStore from 'expo-secure-store';
 const SESSION_KEY = 'tiafrica_session';
 const TOKEN_KEY = 'tiafrica_auth_token';
 
-export type SessionUser = { email: string; name: string; role: 'Administrateur' | 'Technicien' };
+export type SessionUser = { email: string; name: string; role: 'Administrateur' | 'Manager IT' | 'Technicien' };
+
+export function canManageLogisticsRequests(role: SessionUser['role'] | null | undefined) {
+  return role === 'Administrateur' || role === 'Manager IT';
+}
 
 function getBrowserStorage() {
   if (typeof localStorage === 'undefined') {

@@ -1,10 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { getDatabase } from '@/database';
 import { PageHeader } from '@/components/ui/page-header';
+import { canManageLogisticsRequests, loadSessionUser } from '@/services/auth/session';
 
 type CountRow = { value: number };
 type ActivityRow = { name: string | null; description: string | null; status: string; date: string };
@@ -29,6 +30,7 @@ export default function DashboardScreen() {
     latestIntervention: null, upcomingMaintenance: null,
   });
   const [refreshing, setRefreshing] = useState(false);
+  const [canManageRequests, setCanManageRequests] = useState(false);
 
   const load = useCallback(() => {
     const db = getDatabase();
@@ -55,6 +57,9 @@ export default function DashboardScreen() {
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => {
+    loadSessionUser().then((session) => setCanManageRequests(canManageLogisticsRequests(session?.role)));
+  }, []);
 
   const cards = [
     { label: 'Équipements', value: stats.equipments, note: 'Dans le parc', icon: { ios: 'shippingbox.fill', android: 'inventory_2', web: 'inventory_2' }, color: '#315f91' },
@@ -90,7 +95,7 @@ export default function DashboardScreen() {
                 <Text style={styles.heroButtonText}>Nouvelle intervention</Text>
               </Pressable>
               <Pressable style={[styles.heroLink, width < 600 && styles.mobileHeroLink]} onPress={() => router.push('/tabs/logistics')}>
-                <Text style={styles.heroLinkText}>Créer une demande</Text>
+                <Text style={styles.heroLinkText}>{canManageRequests ? 'Créer une demande' : 'Voir les demandes'}</Text>
                 <SymbolView name={{ ios: 'arrow.right', android: 'arrow_forward', web: 'arrow_forward' }} tintColor="#e9c779" size={16} />
               </Pressable>
             </View>

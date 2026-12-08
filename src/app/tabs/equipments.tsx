@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -85,7 +85,11 @@ export default function EquipmentsScreen() {
 
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.pageScroll}
+        contentContainerStyle={styles.content}
+        persistentScrollbar
+        keyboardShouldPersistTaps="handled">
         <PageHeader
           eyebrow="Inventaire · Équipements"
           title="Parc informatique"
@@ -136,22 +140,18 @@ export default function EquipmentsScreen() {
           </View>
         )}
 
-        <FlatList
-          data={visibleItems}
-          keyExtractor={(item) => String(item.id)}
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={
+        <View style={styles.list}>
+          {visibleItems.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={styles.emptyIcon}><SymbolView name={{ ios: 'shippingbox', android: 'inventory_2', web: 'inventory_2' }} tintColor="#7f93aa" size={25} /></View>
               <Text style={styles.emptyTitle}>Aucun équipement trouvé</Text>
               <Text style={styles.emptySubtitle}>{search ? 'Essayez un autre terme de recherche.' : 'Ajoutez le premier équipement à votre inventaire.'}</Text>
               {!search && <Pressable style={styles.emptyAction} onPress={() => setFormOpen(true)}><Text style={styles.emptyActionText}>Ajouter un équipement</Text></Pressable>}
             </View>
-          }
-          renderItem={({ item }) => {
+          ) : visibleItems.map((item) => {
             const color = statusColors(item.statut);
             return (
-              <View style={styles.equipmentCard}>
+              <View key={item.id} style={styles.equipmentCard}>
                 <View style={styles.equipmentIcon}><SymbolView name={{ ios: 'desktopcomputer', android: 'devices', web: 'devices' }} tintColor="#466f97" size={21} /></View>
                 <View style={styles.equipmentInfo}>
                   <Text style={styles.equipmentName}>{item.nom}</Text>
@@ -185,16 +185,17 @@ export default function EquipmentsScreen() {
                 </Pressable>
               </View>
             );
-          }}
-        />
-      </View>
+          })}
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f4f7fb' },
-  content: { flex: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 28, paddingTop: 26, paddingBottom: 20 },
+  pageScroll: { flex: 1 },
+  content: { flexGrow: 1, width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 110, gap: 8 },
   primaryButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 15, borderRadius: 9, backgroundColor: '#245b8f' },
   primaryButtonText: { color: '#ffffff', fontWeight: '900', fontSize: 11 },
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 12 },

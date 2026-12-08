@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -68,7 +68,11 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.pageScroll}
+        contentContainerStyle={styles.content}
+        persistentScrollbar
+        keyboardShouldPersistTaps="handled">
         <PageHeader
           eyebrow="Préférences · Compte"
           title="Mon profil"
@@ -124,14 +128,15 @@ export default function ProfileScreen() {
           <SymbolView name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tintColor="#b6514c" size={16} />
           <Text style={styles.logoutText}>{loggingOut ? 'Déconnexion…' : 'Se déconnecter'}</Text>
         </Pressable>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f4f7fb' },
-  content: { flex: 1, width: '100%', maxWidth: 1050, alignSelf: 'center', paddingHorizontal: 28, paddingTop: 26, paddingBottom: 28 },
+  pageScroll: { flex: 1 },
+  content: { flexGrow: 1, width: '100%', maxWidth: 1050, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 20, paddingBottom: 110, gap: 8 },
   profileCard: { padding: 20, borderRadius: 15, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e7edf3' },
   profileIdentity: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   avatar: { width: 58, height: 58, borderRadius: 18, backgroundColor: '#e7eff8', alignItems: 'center', justifyContent: 'center' },

@@ -102,10 +102,6 @@ export default function InterventionsScreen() {
     setError('La géolocalisation est disponible depuis l’application mobile.');
   }
 
-  function importTechnicians() {
-    setError('Les contacts téléphoniques sont disponibles sur mobile.');
-  }
-
   function openCamera() {
     setError('La caméra est disponible depuis l’application mobile.');
   }
@@ -175,7 +171,6 @@ export default function InterventionsScreen() {
                     <Pressable style={styles.nativeButton} onPress={captureLocation}><Text style={styles.nativeButtonText}>Position GPS</Text></Pressable>
                     <Pressable style={styles.nativeButton} onPress={openCamera}><Text style={styles.nativeButtonText}>Prendre une photo</Text></Pressable>
                     <Pressable style={styles.nativeButton} onPress={toggleRecording}><Text style={styles.nativeButtonText}>Mémo vocal</Text></Pressable>
-                    <Pressable style={styles.nativeButton} onPress={importTechnicians}><Text style={styles.nativeButtonText}>Importer des contacts</Text></Pressable>
                   </View>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.equipmentPicker}>
                     {filters.slice(1).map((status) => (

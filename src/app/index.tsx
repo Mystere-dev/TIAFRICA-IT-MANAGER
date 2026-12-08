@@ -19,7 +19,7 @@ export default function LoginScreen() {
       return;
     }
     try {
-      const account = getDatabase().getFirstSync<{ id: number; nom: string; email: string; role: 'Administrateur' | 'Technicien'; actif: number }>(
+      const account = getDatabase().getFirstSync<{ id: number; nom: string; email: string; role: 'Administrateur' | 'Manager IT' | 'Technicien'; actif: number }>(
         'SELECT id, nom, email, role, actif FROM utilisateurs WHERE lower(email) = lower(?) AND mot_de_passe = ?',
         [email.trim(), password]
       );
